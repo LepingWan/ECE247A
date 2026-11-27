@@ -78,7 +78,8 @@ def sgd_momentum(w, dw, config=None):
     #   as next_w, and the updated velocity as v.
     # ================================================================ #
 
-    next_w = None
+    v = config["momentum"] * v - config["learning_rate"] * dw
+    next_w = w + v
 
     # ================================================================ #
     # END YOUR CODE HERE
@@ -112,7 +113,9 @@ def sgd_nesterov_momentum(w, dw, config=None):
     #   as next_w, and the updated velocity as v.
     # ================================================================ #
 
-    next_w = None
+    old_v = v
+    v = config["momentum"] * v - config["learning_rate"] * dw
+    next_w = w - config["momentum"] * old_v + (1 + config["momentum"]) * v
 
     # ================================================================ #
     # END YOUR CODE HERE
@@ -133,7 +136,7 @@ def rmsprop(w, dw, config=None):
     - decay_rate: Scalar between 0 and 1 giving the decay rate for the squared
       gradient cache.
     - epsilon: Small scalar used for smoothing to avoid dividing by zero.
-    - beta: Moving average of second moments of gradients.
+      - a: Moving average of squared gradients.
     """
     if config is None:
         config = {}
@@ -150,7 +153,9 @@ def rmsprop(w, dw, config=None):
     #   config['a'] corresponds to "a" in the lecture notes.
     # ================================================================ #
 
-    next_w = None
+    decay = config["decay_rate"]
+    config["a"] = decay * config["a"] + (1 - decay) * dw**2
+    next_w = w - config["learning_rate"] * dw / (np.sqrt(config["a"]) + config["epsilon"])
 
     # ================================================================ #
     # END YOUR CODE HERE
@@ -169,8 +174,8 @@ def adam(w, dw, config=None):
     - beta1: Decay rate for moving average of first moment of gradient.
     - beta2: Decay rate for moving average of second moment of gradient.
     - epsilon: Small scalar used for smoothing to avoid dividing by zero.
-    - m: Moving average of gradient.
-    - v: Moving average of squared gradient.
+      - v: Moving average of gradients.
+      - a: Moving average of squared gradients.
     - t: Iteration number.
     """
     if config is None:
@@ -191,7 +196,14 @@ def adam(w, dw, config=None):
     #   first moments.  Finally, store in config['t'] the increasing time.
     # ================================================================ #
 
-    next_w = None
+    beta1, beta2 = config["beta1"], config["beta2"]
+    config["t"] += 1
+    config["v"] = beta1 * config["v"] + (1 - beta1) * dw
+    config["a"] = beta2 * config["a"] + (1 - beta2) * dw**2
+
+    v_hat = config["v"] / (1 - beta1 ** config["t"])
+    a_hat = config["a"] / (1 - beta2 ** config["t"])
+    next_w = w - config["learning_rate"] * v_hat / (np.sqrt(a_hat) + config["epsilon"])
 
     # ================================================================ #
     # END YOUR CODE HERE

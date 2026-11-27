@@ -37,7 +37,8 @@ def affine_forward(x, w, b):
     #   assignments.
     # ================================================================ #
 
-    out = None
+    x_flat = x.reshape(x.shape[0], -1)
+    out = x_flat @ w + b
 
     # ================================================================ #
     # END YOUR CODE HERE
@@ -69,7 +70,10 @@ def affine_backward(dout, cache):
     #   Calculate the gradients for the backward pass.
     # ================================================================ #
 
-    dx, dw, db = None, None, None
+    x_flat = x.reshape(x.shape[0], -1)
+    dx = (dout @ w.T).reshape(x.shape)
+    dw = x_flat.T @ dout
+    db = dout.sum(axis=0)
 
     # ================================================================ #
     # END YOUR CODE HERE
@@ -173,7 +177,7 @@ def batchnorm_forward(x, gamma, beta, bn_param):
     eps = bn_param.get("eps", 1e-5)
     momentum = bn_param.get("momentum", 0.9)
 
-    N, D = x.shape
+    _, D = x.shape
     running_mean = bn_param.get("running_mean", np.zeros(D, dtype=x.dtype))
     running_var = bn_param.get("running_var", np.zeros(D, dtype=x.dtype))
 
@@ -190,7 +194,15 @@ def batchnorm_forward(x, gamma, beta, bn_param):
         #         the 'cache' variable.
         # ================================================================ #
 
-        pass
+        mean = x.mean(axis=0)
+        var = x.var(axis=0)
+        centered = x - mean
+        inv_std = 1 / np.sqrt(var + eps)
+        x_hat = centered * inv_std
+        out = gamma * x_hat + beta
+        cache = (centered, x_hat, inv_std, gamma)
+        running_mean = momentum * running_mean + (1 - momentum) * mean
+        running_var = momentum * running_var + (1 - momentum) * var
 
         # ================================================================ #
         # END YOUR CODE HERE
@@ -204,7 +216,7 @@ def batchnorm_forward(x, gamma, beta, bn_param):
         #   Store the output as 'out'.
         # ================================================================ #
 
-        pass
+        out = gamma * (x - running_mean) / np.sqrt(running_var + eps) + beta
 
         # ================================================================ #
         # END YOUR CODE HERE
@@ -242,7 +254,15 @@ def batchnorm_backward(dout, cache):
     #   Implement the batchnorm backward pass, calculating dx, dgamma, and dbeta.
     # ================================================================ #
 
-    dx, dgamma, dbeta = None, None, None
+    centered, x_hat, inv_std, gamma = cache
+    num_inputs = dout.shape[0]
+    dbeta = dout.sum(axis=0)
+    dgamma = np.sum(dout * x_hat, axis=0)
+
+    dx_hat = dout * gamma
+    dvar = -0.5 * np.sum(dx_hat * centered, axis=0) * inv_std**3
+    dmean = -np.sum(dx_hat * inv_std, axis=0) - 2 * dvar * centered.mean(axis=0)
+    dx = dx_hat * inv_std + 2 * centered * dvar / num_inputs + dmean / num_inputs
 
     # ================================================================ #
     # END YOUR CODE HERE
@@ -258,7 +278,7 @@ def dropout_forward(x, dropout_param):
     Inputs:
     - x: Input data, of any shape
     - dropout_param: A dictionary with the following keys:
-      - p: Dropout parameter. We drop each neuron output with probability p.
+      - p: Probability of keeping each activation.
       - mode: 'test' or 'train'. If the mode is train, then perform dropout;
         if the mode is test, then just return the input.
       - seed: Seed for the random number generator. Passing seed makes this
@@ -271,11 +291,10 @@ def dropout_forward(x, dropout_param):
       mask that was used to multiply the input; in test mode, mask is None.
     """
     p, mode = dropout_param["p"], dropout_param["mode"]
-    if "seed" in dropout_param:
-        np.random.seed(dropout_param["seed"])
+    if not 0 < p <= 1:
+        raise ValueError("p is the keep probability and must be in (0, 1].")
 
     mask = None
-    out = None
 
     if mode == "train":
         # ================================================================ #
@@ -285,7 +304,11 @@ def dropout_forward(x, dropout_param):
         #   dropout mask as the variable mask.
         # ================================================================ #
 
-        pass
+        rng = np.random
+        if "seed" in dropout_param:
+            rng = np.random.RandomState(dropout_param["seed"])
+        mask = (rng.rand(*x.shape) < p).astype(x.dtype) / p
+        out = x * mask
 
         # ================================================================ #
         # END YOUR CODE HERE
@@ -297,13 +320,16 @@ def dropout_forward(x, dropout_param):
         #   Implement the inverted dropout forward pass during test time.
         # ================================================================ #
 
-        pass
+        out = x
 
         # ================================================================ #
         # END YOUR CODE HERE
         # ================================================================ #
 
-    cache = (dropout_param, mask)
+    else:
+        raise ValueError(f"Invalid dropout mode: {mode}")
+
+    cache = (dropout_param.copy(), mask)
     out = out.astype(x.dtype, copy=False)
 
     return out, cache
@@ -327,7 +353,7 @@ def dropout_backward(dout, cache):
         #   Implement the inverted dropout backward pass during training time.
         # ================================================================ #
 
-        pass
+        dx = dout * mask
 
         # ================================================================ #
         # END YOUR CODE HERE
@@ -338,7 +364,7 @@ def dropout_backward(dout, cache):
         #   Implement the inverted dropout backward pass during test time.
         # ================================================================ #
 
-        pass
+        dx = dout
 
         # ================================================================ #
         # END YOUR CODE HERE
