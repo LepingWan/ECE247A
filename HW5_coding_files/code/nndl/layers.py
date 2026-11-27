@@ -414,11 +414,11 @@ def softmax_loss(x, y):
     - dx: Gradient of the loss with respect to x
     """
 
-    probs = np.exp(x - np.max(x, axis=1, keepdims=True))
-    probs /= np.sum(probs, axis=1, keepdims=True)
+    shifted = x - x.max(axis=1, keepdims=True)
+    log_probs = shifted - np.log(np.exp(shifted).sum(axis=1, keepdims=True))
     N = x.shape[0]
-    loss = -np.sum(np.log(probs[np.arange(N), y])) / N
-    dx = probs.copy()
+    loss = -log_probs[np.arange(N), y].mean()
+    dx = np.exp(log_probs)
     dx[np.arange(N), y] -= 1
     dx /= N
     return loss, dx

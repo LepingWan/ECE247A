@@ -17,22 +17,8 @@ from nndl.layers import (
     batchnorm_backward,
 )
 from nndl.conv_layers import (
-    conv_forward_naive,
-    conv_backward_naive,
-    max_pool_forward_naive,
-    max_pool_backward_naive,
     spatial_batchnorm_forward,
     spatial_batchnorm_backward,
-)
-from nndl.layer_utils import (
-    affine_relu_forward,
-    affine_relu_backward,
-)
-from nndl.conv_layer_utils import (
-    conv_relu_forward,
-    conv_relu_backward,
-    conv_relu_pool_forward,
-    conv_relu_pool_backward,
 )
 
 
@@ -83,27 +69,37 @@ class ThreeLayerConvNet:
           of weights.
         - reg: Scalar giving L2 regularization strength
         - dtype: numpy datatype to use for computation.
+        - use_batchnorm: Normalize convolution and hidden affine activations
+          before their ReLUs.
         """
         self.use_batchnorm = use_batchnorm
-        self.params = {}
         self.reg = reg
         self.dtype = dtype
 
-        # ================================================================ #
-        # YOUR CODE HERE:
-        #   Initialize the weights and biases of a three layer CNN. To initialize:
-        #     - the biases should be initialized to zeros.
-        #     - the weights should be initialized to a matrix with entries
-        #         drawn from a Gaussian distribution with zero mean and
-        #         standard deviation given by weight_scale.
-        # ================================================================ #
+        channels, height, width = input_dim
+        self.conv_param = {"stride": 1, "pad": (filter_size - 1) // 2}
+        self.pool_param = {"pool_height": 2, "pool_width": 2, "stride": 2}
+        conv_height = height + 2 * self.conv_param["pad"] - filter_size + 1
+        conv_width = width + 2 * self.conv_param["pad"] - filter_size + 1
+        pooled_size = num_filters * (conv_height // 2) * (conv_width // 2)
 
-        # ================================================================ #
-        # END YOUR CODE HERE
-        # ================================================================ #
-
-        for k, v in self.params.items():
-            self.params[k] = v.astype(dtype)
+        filter_shape = (num_filters, channels, filter_size, filter_size)
+        self.params = {
+            "W1": (weight_scale * np.random.randn(*filter_shape)).astype(dtype),
+            "b1": np.zeros(num_filters, dtype=dtype),
+            "W2": (weight_scale * np.random.randn(pooled_size, hidden_dim)).astype(dtype),
+            "b2": np.zeros(hidden_dim, dtype=dtype),
+            "W3": (weight_scale * np.random.randn(hidden_dim, num_classes)).astype(dtype),
+            "b3": np.zeros(num_classes, dtype=dtype),
+        }
+        if use_batchnorm:
+            self.params.update(
+                gamma1=np.ones(num_filters, dtype=dtype),
+                beta1=np.zeros(num_filters, dtype=dtype),
+                gamma2=np.ones(hidden_dim, dtype=dtype),
+                beta2=np.zeros(hidden_dim, dtype=dtype),
+            )
+            self.bn_params = [{"mode": "train"}, {"mode": "train"}]
 
     def loss(self, X, y=None):
         """
@@ -111,43 +107,56 @@ class ThreeLayerConvNet:
 
         Input / output: Same API as TwoLayerNet in fc_net.py.
         """
-        W1, b1 = self.params["W1"], self.params["b1"]
-        W2, b2 = self.params["W2"], self.params["b2"]
-        W3, b3 = self.params["W3"], self.params["b3"]
-
-        # pass conv_param to the forward pass for the convolutional layer
-        filter_size = W1.shape[2]
-        conv_param = {"stride": 1, "pad": (filter_size - 1) // 2}
-
-        # pass pool_param to the forward pass for the max-pooling layer
-        pool_param = {"pool_height": 2, "pool_width": 2, "stride": 2}
-
-        scores = None
-
-        # ================================================================ #
-        # YOUR CODE HERE:
-        #   Implement the forward pass of the three layer CNN.  Store the output
-        #   scores as the variable "scores".
-        # ================================================================ #
-
-        # ================================================================ #
-        # END YOUR CODE HERE
-        # ================================================================ #
+        params = self.params
+        mode = "test" if y is None else "train"
+        conv, conv_cache = conv_forward_fast(
+            X.astype(self.dtype, copy=False), params["W1"], params["b1"], self.conv_param
+        )
+        if self.use_batchnorm:
+            self.bn_params[0]["mode"] = mode
+            conv, spatial_cache = spatial_batchnorm_forward(
+                conv, params["gamma1"], params["beta1"], self.bn_params[0]
+            )
+        activated, conv_relu_cache = relu_forward(conv)
+        height, width = activated.shape[2:]
+        pool_height, pool_width = height - height % 2, width - width % 2
+        pooled, pool_cache = max_pool_forward_fast(
+            activated[:, :, :pool_height, :pool_width], self.pool_param
+        )
+        hidden, hidden_cache = affine_forward(pooled, params["W2"], params["b2"])
+        if self.use_batchnorm:
+            self.bn_params[1]["mode"] = mode
+            hidden, batchnorm_cache = batchnorm_forward(
+                hidden, params["gamma2"], params["beta2"], self.bn_params[1]
+            )
+        hidden, hidden_relu_cache = relu_forward(hidden)
+        scores, score_cache = affine_forward(hidden, params["W3"], params["b3"])
 
         if y is None:
             return scores
 
-        loss, grads = 0, {}
-        # ================================================================ #
-        # YOUR CODE HERE:
-        #   Implement the backward pass of the three layer CNN.  Store the grads
-        #   in the grads dictionary, exactly as before (i.e., the gradient of
-        #   self.params[k] will be grads[k]).  Store the loss as "loss", and
-        #   don't forget to add regularization on ALL weight matrices.
-        # ================================================================ #
+        loss, dscores = softmax_loss(scores, y)
+        grads = {}
+        dhidden, grads["W3"], grads["b3"] = affine_backward(dscores, score_cache)
+        dhidden = relu_backward(dhidden, hidden_relu_cache)
+        if self.use_batchnorm:
+            dhidden, grads["gamma2"], grads["beta2"] = batchnorm_backward(
+                dhidden, batchnorm_cache
+            )
+        dpool, grads["W2"], grads["b2"] = affine_backward(dhidden, hidden_cache)
+        dactivated = max_pool_backward_fast(dpool, pool_cache)
+        if (pool_height, pool_width) != (height, width):
+            dactivated = np.pad(
+                dactivated, ((0, 0), (0, 0), (0, height - pool_height), (0, width - pool_width))
+            )
+        dconv = relu_backward(dactivated, conv_relu_cache)
+        if self.use_batchnorm:
+            dconv, grads["gamma1"], grads["beta1"] = spatial_batchnorm_backward(
+                dconv, spatial_cache
+            )
+        _, grads["W1"], grads["b1"] = conv_backward_fast(dconv, conv_cache)
 
-        # ================================================================ #
-        # END YOUR CODE HERE
-        # ================================================================ #
-
+        for name in ("W1", "W2", "W3"):
+            loss += 0.5 * self.reg * np.sum(params[name] ** 2)
+            grads[name] += self.reg * params[name]
         return loss, grads
